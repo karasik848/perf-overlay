@@ -1,0 +1,55 @@
+name: Build EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install psutil nvidia-ml-py pythonnet pyinstaller
+
+      - name: Download LibreHardwareMonitor and PresentMon
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          # LibreHardwareMonitor (берём последний релиз)
+          $lhm = Invoke-RestMethod "https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest"
+          $lhmZip = $lhm.assets | Where-Object { $_.name -like "*.zip" -and $_.name -notlike "*net472*" } | Select-Object -First 1
+          Invoke-WebRequest $lhmZip.browser_download_url -OutFile lhm.zip
+          Expand-Archive lhm.zip -DestinationPath lhm -Force
+          Copy-Item (Get-ChildItem lhm -Recurse -Filter LibreHardwareMonitorLib.dll | Select-Object -First 1).FullName dist/
+          Copy-Item (Get-ChildItem lhm -Recurse -Filter HidSharp.dll | Select-Object -First 1).FullName dist/
+
+          # PresentMon (берём последний релиз, exe внутри архива или отдельный)
+          $pm = Invoke-RestMethod "https://api.github.com/repos/GameTechDev/PresentMon/releases/latest"
+          $pmAsset = $pm.assets | Where-Object { $_.name -like "*.exe" } | Select-Object -First 1
+          if ($pmAsset) {
+            Invoke-WebRequest $pmAsset.browser_download_url -OutFile dist/PresentMon.exe
+          }
+
+      - name: Build exe
+        run: |
+          pyinstaller --onefile --noconsole --uac-admin --name PerfOverlay --collect-all pythonnet --collect-all clr_loader perf_overlay.py
+
+      - name: Copy runtime files next to exe
+        shell: pwsh
+        run: |
+          Copy-Item dist/PerfOverlay.exe -Destination dist/PerfOverlay.exe -ErrorAction SilentlyContinue
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PerfOverlay
+          path: dist/
